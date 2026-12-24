@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetScope — Live Network &amp; Telemetry Monitor</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="liveDot"></span>
+        <h1>NetScope</h1>
+        <span class="brand-sub">Network &amp; Process Telemetry</span>
+      </div>
+
+      <div class="search-wrap">
+        <input
+          type="text"
+          id="searchInput"
+          placeholder="Filter by app/game, IP, hostname, country, ISP, or port..."
+          autocomplete="off"
+        />
+        <button id="clearSearchBtn" class="icon-btn" title="Clear search" hidden>&times;</button>
+      </div>
+
+      <div class="topbar-controls">
+        <button id="publicOnlyBtn" class="pill-toggle active" title="Show only public internet connections">
+          Internet IPs
+        </button>
+        <select id="protoFilter" title="Protocol filter">
+          <option value="ALL">All Proto</option>
+          <option value="TCP">TCP</option>
+          <option value="UDP">UDP</option>
+        </select>
+        <select id="stateFilter" title="State filter">
+          <option value="ALL">All States</option>
+          <option value="ESTABLISHED">ESTABLISHED</option>
+          <option value="LISTEN">LISTEN</option>
+          <option value="TIME_WAIT">TIME_WAIT</option>
+          <option value="CLOSE_WAIT">CLOSE_WAIT</option>
+          <option value="OPEN">UDP OPEN</option>
+        </select>
+        <button id="pauseBtn" class="btn">Pause</button>
+        <div class="export-group">
+          <a href="/api/export?format=csv" class="btn btn-ghost" title="Export CSV">CSV</a>
+          <a href="/api/export?format=json" class="btn btn-ghost" title="Export JSON">JSON</a>
+        </div>
+      </div>
+      <div class="privacy-note">Connection details are collected locally. Public IP locations and reverse DNS use public lookup services; private IPs stay local.</div>
+    </header>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Active Connections</div>
+        <div class="kpi-value" id="kpiEstablished">—</div>
+        <div class="kpi-meta" id="kpiConnsMeta">Total: — · Listen: — · UDP: —</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Remote Internet IPs</div>
+        <div class="kpi-value accent" id="kpiUniqueIps">—</div>
+        <div class="kpi-meta" id="kpiCountriesMeta">Across — countries</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Download / Upload</div>
+        <div class="kpi-value throughput">
+          <span class="rx" id="kpiRx">0 B/s</span>
+          <span class="sep">/</span>
+          <span class="tx" id="kpiTx">0 B/s</span>
+        </div>
+        <div class="kpi-meta" id="kpiBytesMeta">Session: 0 B ↓ · 0 B ↑</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">System CPU / RAM</div>
+        <div class="kpi-value">
+          <span id="kpiCpu">0%</span>
+          <span class="sep">/</span>
+          <span id="kpiRam">0%</span>
+        </div>
+        <div class="kpi-meta" id="kpiRamMeta">RAM: — / — GB</div>
+      </div>
+    </section>
+
+    <!-- Process / Game Focus Strip -->
+    <section class="focus-bar">
+      <div class="focus-label">FOCUS APP</div>
+      <div class="focus-chips" id="processChips"></div>
+      <button id="clearFocusBtn" class="btn btn-ghost btn-sm" hidden>Show All</button>
+    </section>
+
+    <!-- Active Pinned Process Banner (visible when an app is selected) -->
+    <section class="focus-banner" id="focusBanner" hidden>
+      <div class="focus-banner-main">
+        <div>
+          <span class="focus-badge">PINNED</span>
+          <strong id="focusName">—</strong>
+          <span class="muted" id="focusPid">—</span>
+        </div>
+        <div class="focus-path" id="focusPath">—</div>
+      </div>
+      <div class="focus-stats">
+        <div><span class="stat-k">CPU</span> <span class="stat-v" id="focusCpu">0%</span></div>
+        <div><span class="stat-k">RAM</span> <span class="stat-v" id="focusMem">0 MB</span></div>
+        <div><span class="stat-k">Internet IPs</span> <span class="stat-v" id="focusIps">0</span></div>
+        <div><span class="stat-k">Countries</span> <span class="stat-v" id="focusCountries">—</span></div>
+      </div>
+    </section>
+
+    <!-- Main Visual Row -->
+    <section class="visual-grid">
+      <div class="panel map-panel">
+        <div class="panel-header">
+          <div class="panel-title">Live Connection Map</div>
+          <div class="panel-actions">
+            <span class="muted" id="selfLocationText">Locating host...</span>
+            <button class="icon-btn-sm" id="mapZoomIn" title="Zoom in">+</button>
+            <button class="icon-btn-sm" id="mapZoomOut" title="Zoom out">−</button>
+            <button class="icon-btn-sm" id="mapReset" title="Reset view">↺</button>
+          </div>
+        </div>
+        <div class="map-wrap">
+          <canvas id="worldMap"></canvas>
+          <div class="map-tooltip" id="mapTooltip" hidden></div>
+        </div>
+      </div>
+
+      <div class="panel chart-panel">
+        <div class="panel-header">
+          <div class="panel-title">Network Throughput</div>
+          <div class="legend">
+            <span class="legend-item"><i class="swatch rx-bg"></i>Download</span>
+            <span class="legend-item"><i class="swatch tx-bg"></i>Upload</span>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="throughputChart"></canvas>
+        </div>
+        <div class="panel-sub-header">
+          <span>Top Countries</span>
+          <span class="muted" id="countriesCountLabel">0</span>
+        </div>
+        <div class="country-bars" id="countryBars"></div>
+      </div>
+    </section>
+
+    <section class="panel interface-panel">
+      <div class="panel-header">
+        <div class="panel-title">Network Interfaces &amp; Packet Counters</div>
+        <span class="muted">Windows cumulative adapter counters · excludes loopback</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr>
+            <th>Adapter</th><th>Status / Link</th><th class="num">Download</th><th class="num">Upload</th>
+            <th class="num">RX / TX Packets</th><th class="num">RX / TX Errors</th><th class="num">RX / TX Drops</th><th>MTU</th>
+          </tr></thead>
+          <tbody id="interfaceTbody"><tr><td class="empty-row" colspan="8">Waiting for adapter telemetry…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tabbed Telemetry Panel -->
+    <section class="panel table-panel">
+      <div class="tabs-bar">
+        <div class="tabs">
+          <button class="tab active" data-tab="connections">
+            Connections <span class="badge" id="tabCountConns">0</span>
+          </button>
+          <button class="tab" data-tab="processes">
+            By Process <span class="badge" id="tabCountProcs">0</span>
+          </button>
+          <button class="tab" data-tab="events">
+            Event Log <span class="badge" id="tabCountEvents">0</span>
+          </button>
+        </div>
+        <div class="table-meta" id="tableMeta">Updated just now</div>
+      </div>
+
+      <!-- Connections Tab -->
+      <div class="tab-pane active" id="pane-connections">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th data-sort="process">Process / Game</th>
+                <th data-sort="proto">Proto</th>
+                <th data-sort="remote_ip">Remote IP : Port <span class="muted" title="Windows reports UDP endpoints without their remote destination, so UDP shows an unconnected socket.">(UDP destinations unavailable)</span></th>
+                <th data-sort="hostname">Hostname / Service</th>
+                <th data-sort="country">Location</th>
+                <th data-sort="isp">ISP / Org</th>
+                <th data-sort="state">State</th>
+                <th data-sort="rtt_ms" class="num">Ping</th>
+                <th data-sort="age_s" class="num">Age</th>
+              </tr>
+            </thead>
+            <tbody id="connTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- By Process Tab -->
+      <div class="tab-pane" id="pane-processes">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Process / Game</th>
+                <th class="num">PID</th>
+                <th class="num">Internet IPs</th>
+                <th class="num">Established</th>
+                <th class="num">UDP</th>
+                <th class="num">Listen</th>
+                <th>Countries</th>
+                <th>Top ISP</th>
+                <th class="num">CPU</th>
+                <th class="num">RAM</th>
+              </tr>
+            </thead>
+            <tbody id="procTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Event Log Tab -->
+      <div class="tab-pane" id="pane-events">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Event</th>
+                <th>Process</th>
+                <th>Proto</th>
+                <th>Remote Endpoint</th>
+                <th>Location</th>
+                <th>ISP</th>
+              </tr>
+            </thead>
+            <tbody id="eventTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Connection Inspector Drawer -->
+  <aside class="drawer" id="detailDrawer" aria-hidden="true">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-kicker">Connection Inspector</div>
+        <h2 id="dRemoteIp">—</h2>
+      </div>
+      <button class="icon-btn" id="closeDrawerBtn" title="Close">&times;</button>
+    </div>
+    <div class="drawer-body">
+      <div class="drawer-actions">
+        <button class="btn btn-primary" id="drawerPingBtn">Ping IP</button>
+        <button class="btn" id="drawerCopyIpBtn">Copy IP</button>
+        <button class="btn" id="drawerFocusProcBtn">Focus App</button>
+      </div>
+
+      <div class="drawer-section">
+        <div class="section-title">Latency (ICMP RTT)</div>
+        <div class="rtt-row">
+          <div class="rtt-big" id="dRttValue">—</div>
+          <div class="muted" id="dRttStatus">Click "Ping IP" to measure RTT</div>
+        </div>
+        <div class="muted ping-stats" id="dRttStats">Packet loss and jitter appear after starting a ping monitor.</div>
+        <canvas id="rttSparkline" height="56"></canvas>
+      </div>
+
+      <div class="drawer-section">
+        <div class="section-title">Process / Application</div>
+        <dl class="kv-grid">
+          <dt>Name</dt><dd id="dProcName">—</dd>
+          <dt>PID</dt><dd id="dPid" class="mono">—</dd>
+          <dt>CPU / RAM</dt><dd id="dProcRes">—</dd>
+          <dt>Path</dt><dd id="dProcPath" class="mono wrap">—</dd>
+        </dl>
+      </div>
+
+      <div class="drawer-section">
+        <div class="section-title">Socket</div>
+        <dl class="kv-grid">
+          <dt>Protocol</dt><dd id="dProto">—</dd>
+          <dt>State</dt><dd id="dState">—</dd>
+          <dt>Local</dt><dd id="dLocal" class="mono">—</dd>
+          <dt>Remote</dt><dd id="dRemote" class="mono">—</dd>
+          <dt>Service</dt><dd id="dService">—</dd>
+          <dt>Hostname</dt><dd id="dHostname" class="mono wrap">—</dd>
+          <dt>Age</dt><dd id="dAge">—</dd>
+        </dl>
+      </div>
+
+      <div class="drawer-section">
+        <div class="section-title">Geolocation &amp; Network</div>
+        <dl class="kv-grid">
+          <dt>Location</dt><dd id="dLocation">—</dd>
+          <dt>Coordinates</dt><dd id="dCoords" class="mono">—</dd>
+          <dt>ISP</dt><dd id="dIsp">—</dd>
+          <dt>Organization</dt><dd id="dOrg">—</dd>
+          <dt>ASN</dt><dd id="dAsn" class="mono">—</dd>
+          <dt>Flags</dt><dd id="dFlags">—</dd>
+        </dl>
+      </div>
+    </div>
+  </aside>
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+
+  <script src="/world-map.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>
