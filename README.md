@@ -1,25 +1,86 @@
 # NetScope
 
-NetScope is a Windows live network and system telemetry dashboard. It shows TCP connections and listening ports with their owning process, UDP endpoints, public remote IPs, DNS names, location and network-provider lookups, ICMP latency, process CPU and memory, system CPU and RAM, and per-adapter throughput. Adapter telemetry includes 64-bit cumulative bytes, packet counts, unicast/non-unicast counts, errors, discards, MTU, link speed, and unicast/multicast/broadcast byte counters. The ping monitor samples every two seconds and reports recent packet loss, average RTT, and jitter. Export the current connection snapshot as CSV or JSON.
+NetScope is a native Windows network and process telemetry dashboard. It inventories active TCP and UDP sockets, attributes connections to owning processes, and reports system CPU, RAM, network throughput, and adapter packet counters in a local browser UI.
+
+## Features
+
+- Live TCP connections and listening ports
+- UDP endpoint ownership
+- Process name, executable path, CPU, and working-set memory
+- Public-IP location, ISP, organization, ASN, reverse DNS, and approximate map placement
+- IPv4 ICMP ping with RTT history, packet loss, average RTT, and jitter
+- System CPU/RAM and per-adapter throughput
+- Cumulative adapter packet, error, discard, and byte counters
+- Connection filtering, process focus, event history, and sortable tables
+- CSV and JSON export
+- Persistent GeoIP/reverse-DNS cache
 
 ## Run from source
 
-On Windows with Python 3 installed, double-click `Start-NetScope.bat`, or run:
+Requirements:
+
+- Windows
+- Python 3
+
+Double-click `Start-NetScope.bat`, or run:
 
 ```powershell
 py -3 app.py
 ```
 
-NetScope opens its local dashboard at `http://127.0.0.1:8765`. Stop it with Ctrl+C in the console.
+The dashboard opens at `http://127.0.0.1:8765`. Press `Ctrl+C` in the console to stop it.
+
+Useful command-line options:
+
+```powershell
+py -3 app.py --port 8765 --interval 1.0
+py -3 app.py --host 127.0.0.1 --port 8765 --no-browser
+py -3 app.py --help
+```
+
+The poll interval is clamped to `0.5`-`60` seconds. Binding to a non-loopback host exposes the dashboard on the network, so use this only on a trusted network.
 
 ## Build a portable Windows app
 
-On a Windows PC with Python 3 and internet access, double-click `Build-Portable.bat`. It installs PyInstaller and creates `dist\NetScope\NetScope.exe`. Copy the whole `dist\NetScope` folder to another Windows PC; Python is not required there. The dashboard assets are bundled into the app.
+On a Windows PC with Python 3 and internet access, double-click `Build-Portable.bat`.
 
-## What the connection data means
+The build script:
 
-Windows exposes UDP sockets as local endpoints and does not provide their current remote destination in the endpoint table. NetScope can show which process owns a UDP socket, but cannot reliably name the peer from that source. TCP connection peers are shown with their process and state. Adapter packet counters come from Windows IP Helper and are cumulative adapter-level statistics; they are not packet contents or per-connection packet counts. Per-process/per-flow byte accounting, payload inspection, packet headers, retransmissions, TCP sequence analysis, and packet capture require a capture driver such as Npcap and appropriate permissions. NetScope does not install a driver or capture packet contents.
+1. Installs or upgrades PyInstaller.
+2. Stops a running `NetScope.exe` process before replacing the output folder.
+3. Builds an optimized, onedir, windowed PyInstaller executable.
+4. Bundles the dashboard assets.
+5. Creates `dist\NetScope\NetScope.exe`.
 
-NetScope binds its dashboard to `127.0.0.1` by default. Connection inventory and system metrics are collected locally. Public IP location and reverse DNS enrichment use external lookup services; private addresses are not sent for geolocation. These lookups may be unavailable offline and location is approximate.
+Copy the entire `dist\NetScope` folder to another Windows PC. Python is not required on the destination PC.
+Close the portable app before rebuilding; the build script now detects and closes the matching executable automatically.
 
-Some process paths and metrics can be unavailable for protected or elevated processes. Running NetScope as administrator can expose more process details, but is optional.
+## Dashboard usage
+
+- Use **Internet IPs** to switch between public and all remote destinations.
+- Filter by protocol or TCP state.
+- Search process names, PIDs, IPs, hostnames, countries, ISPs, ports, or executable paths.
+- Select a process chip or process row to focus connection results.
+- Open a connection row for location, ISP, ASN, copy-IP, and ping controls.
+- Click **Pause** to freeze browser refreshes; click **Resume** to continue.
+- Use the CSV or JSON buttons to export the current connection inventory.
+
+## Data and privacy
+
+NetScope binds to `127.0.0.1` by default. Connection inventory and system metrics are collected locally.
+
+Public-IP location and reverse-DNS enrichment use external lookup services. Private addresses are not sent for geolocation. Lookup availability and location accuracy depend on the external services and the local network. GeoIP and DNS results are cached in `geo_dns_cache.json` beside the source or executable.
+
+Windows exposes UDP endpoints but may not expose a reliable remote destination in the UDP endpoint table. NetScope labels these entries as `OPEN` and does not infer a peer.
+
+Adapter packet counters are cumulative Windows IP Helper counters, not packet contents or per-connection byte counts. NetScope does not install a capture driver or capture packet payloads. Per-process/per-flow byte accounting and packet-header/retransmission analysis require a separate capture driver and appropriate permissions.
+
+Protected or elevated processes may not expose executable paths or complete metrics. Administrator access can reveal more details but is optional.
+
+## Troubleshooting
+
+- If port `8765` is already in use, start with `--port 8766`.
+- If Windows blocks process details, try launching the app as administrator.
+- If GeoIP or DNS lookups do not appear, verify internet access and proxy/firewall policy.
+- Portable builds are in `dist\NetScope`; move the whole folder, not only `NetScope.exe`.
+- Startup failures are written to `netscope-error.log` beside the source or executable.

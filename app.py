@@ -77,11 +77,21 @@ def conn_key(c: dict[str, Any]) -> str:
     return f"{c['proto']}|{c['pid']}|{c['local_ip']}:{c['local_port']}|{c['remote_ip']}:{c['remote_port']}"
 
 
+def safe_print(message: str, *, error: bool = False) -> None:
+    stream = sys.stderr if error else sys.stdout
+    if stream is None:
+        return
+    try:
+        print(message, file=stream, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 class TelemetryState:
     """Maintains live snapshots, connection diffs, history, and ICMP ping cache."""
 
     def __init__(self, interval: float = 1.0) -> None:
-        self.interval = max(0.5, interval)
+        self.interval = min(60.0, max(0.5, interval))
         self.collector = WindowsTelemetryCollector()
         self.geo = GeoDnsService(CACHE_PATH)
         self._lock = threading.Lock()
@@ -116,7 +126,7 @@ class TelemetryState:
             try:
                 self._tick()
             except Exception as exc:
-                print(f"[telemetry] tick error: {exc}", flush=True)
+                safe_print(f"[telemetry] tick error: {exc}", error=True)
             elapsed = time.monotonic() - t0
             wait = max(0.1, self.interval - elapsed)
             self._stop.wait(wait)
@@ -385,6 +395,16 @@ def make_handler(state: TelemetryState):
             # Silence noisy polling logs
             return
 
+        def _send_static(self, data: bytes, ctype: str, safe: str) -> None:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:")
+            self.end_headers()
+            self.wfile.write(data)
+
         def _send_json(self, payload: Any, status: int = 200) -> None:
             raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
             self.send_response(status)
@@ -460,13 +480,7 @@ def make_handler(state: TelemetryState):
             ctype, _ = mimetypes.guess_type(safe)
             with open(safe, "rb") as f:
                 data = f.read()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", ctype or "application/octet-stream")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+            self._send_static(data, ctype or "application/octet-stream", safe)
 
     return NetScopeHandler
 
@@ -484,13 +498,17 @@ def main() -> None:
 
     state = TelemetryState(interval=args.interval)
     try:
-        server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
+        class NetScopeHTTPServer(ThreadingHTTPServer):
+            daemon_threads = True
+            request_queue_size = 32
+
+        server = NetScopeHTTPServer((args.host, args.port), make_handler(state))
     except OSError as exc:
         state.stop()
         parser.error(f"could not start server on {args.host}:{args.port}: {exc}")
     shown_host = "127.0.0.1" if args.host in ("0.0.0.0", "::") else args.host
     url = f"http://{shown_host}:{server.server_port}"
-    print(f"NetScope telemetry running at {url}  (Ctrl+C to stop)", flush=True)
+    safe_print(f"NetScope telemetry running at {url}  (Ctrl+C to stop)")
 
     if not args.no_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
@@ -498,7 +516,7 @@ def main() -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down NetScope...", flush=True)
+        safe_print("\nShutting down NetScope...")
     finally:
         server.server_close()
         state.stop()
@@ -514,6 +532,7 @@ if __name__ == "__main__":
                 log.write(details)
         except OSError:
             pass
+        safe_print(details, error=True)
         message = f"NetScope could not start:\n{exc}\n\nDetails: {os.path.join(BASE_DIR, 'netscope-error.log')}"
         if os.name == "nt":
             ctypes.windll.user32.MessageBoxW(None, message, "NetScope startup error", 0x10)

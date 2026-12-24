@@ -23,6 +23,9 @@
   let lastUpdate = Date.now();
   let sessionStart = Date.now();
   let pingTimer = null;
+  let snapshotRequestPending = false;
+  let searchDebounce = null;
+  let resizeDebounce = null;
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -397,7 +400,8 @@
   }
 
   async function fetchSnapshot() {
-    if (state.paused) return;
+    if (state.paused || snapshotRequestPending || document.hidden) return;
+    snapshotRequestPending = true;
     try {
       const response = await fetch("/api/snapshot", { cache: "no-store" });
       if (!response.ok) throw new Error(`Snapshot request failed: ${response.status}`);
@@ -415,6 +419,9 @@
       $("liveDot").classList.add("paused");
       $("tableMeta").textContent = "Telemetry connection lost";
       console.error(error);
+    }
+    finally {
+      snapshotRequestPending = false;
     }
   }
 
@@ -539,9 +546,13 @@
   }
 
   $("searchInput").addEventListener("input", (event) => {
-    state.search = event.target.value;
-    $("clearSearchBtn").hidden = !state.search;
-    render();
+    const value = event.target.value;
+    $("clearSearchBtn").hidden = !value;
+    if (searchDebounce) clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => {
+      state.search = value;
+      render();
+    }, 120);
   });
   $("clearSearchBtn").addEventListener("click", () => {
     $("searchInput").value = "";
@@ -566,6 +577,7 @@
     state.paused = !state.paused;
     event.currentTarget.textContent = state.paused ? "Resume" : "Pause";
     $("liveDot").classList.toggle("paused", state.paused);
+    if (!state.paused) fetchSnapshot();
   });
   $("clearFocusBtn").addEventListener("click", () => {
     state.focusPid = null;
@@ -628,7 +640,10 @@
   $("mapZoomOut").addEventListener("click", () => map.zoomBy(0.8));
   $("mapReset").addEventListener("click", () => map.reset());
 
-  window.addEventListener("resize", drawThroughputChart);
+  window.addEventListener("resize", () => {
+    if (resizeDebounce) clearTimeout(resizeDebounce);
+    resizeDebounce = setTimeout(drawThroughputChart, 100);
+  });
 
   fetchSnapshot();
   setInterval(fetchSnapshot, 1000);

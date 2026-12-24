@@ -162,7 +162,7 @@
 
     _animate() {
       this.pulsePhase = (this.pulsePhase + 0.03) % (Math.PI * 2);
-      if (this.nodes.length > 0) {
+      if (!document.hidden && this.nodes.length > 0) {
         this.draw();
       }
       requestAnimationFrame(() => this._animate());

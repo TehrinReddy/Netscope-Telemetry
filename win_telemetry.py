@@ -714,9 +714,13 @@ class WindowsTelemetryCollector:
             raw_conns = self._get_tcp4() + self._get_tcp6() + self._get_udp4() + self._get_udp6()
             pids = {c["pid"] for c in raw_conns}
 
-            # Prune stale PID entries
-            if len(self._proc_cpu_prev) > 1000:
-                self._proc_cpu_prev = {k: v for k, v in self._proc_cpu_prev.items() if k in pids}
+            # Bound process metadata and CPU state to PIDs that are still present.
+            self._proc_cpu_prev = {pid: value for pid, value in self._proc_cpu_prev.items() if pid in pids}
+            self._proc_cache = {
+                pid: value
+                for pid, value in self._proc_cache.items()
+                if pid in pids and now - value[2] < 15.0
+            }
 
             proc_map: dict[int, dict[str, Any]] = {}
             for pid in pids:
